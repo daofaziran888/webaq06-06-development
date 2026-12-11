@@ -2,6 +2,7 @@ import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import { guardMarkAlert, onAlertMarked } from '@/domain/correction-service'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -66,16 +67,26 @@ export function runAction(key: string, id: number, action: string): ActionResult
       return { ok: false, message: hold.message }
     }
   }
-  const lastStatus = meta.statuses[meta.statuses.length - 1]
+  // 采集更正期间的预警资格：原读数已被更正且无替代测量接续时，禁止凭原读数标记。
+  if (key === 'alert' && action === '标记预警') {
+    const blockedReason = guardMarkAlert(id)
+    if (blockedReason) {
+      return { ok: false, message: blockedReason }
+    }
+  }
   const updated: EntryRow = {
     ...rows[index],
     status: target,
-    pending: target !== lastStatus && target !== '已确认',
+    pending: target === '拟稿' || target === '待审读',
     abnormal: NEGATIVE_ACTIONS.some((verb) => action.startsWith(verb)),
   }
   const next = [...rows]
   next[index] = updated
   saveRows(key, next)
+  // 标记成功后回写更正案件：记录该预警实际凭哪笔替代测量发出。
+  if (key === 'alert' && action === '标记预警') {
+    onAlertMarked(id)
+  }
   return { ok: true, message: `${meta.entity}已${action}，当前状态「${target}」` }
 }
 

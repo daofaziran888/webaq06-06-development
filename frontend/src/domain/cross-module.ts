@@ -192,6 +192,7 @@ export const CROSS_MODULE_LINKS: CrossModuleLink[] = [
   { from: 'audit', to: 'alert', relation: 'N:N', description: '审计追踪记录预警信号标记操作，确保审核链完整' },
   { from: 'handover', to: 'alert', relation: '1:N', description: '任务交接时汇总未处理预警，确保无遗漏交接' },
   { from: 'handover', to: 'measure', relation: '1:N', description: '任务交接时汇总未执行处置措施，防止处置断档' },
+  { from: 'indicator', to: 'alert', relation: 'N:N', description: '采集更正与同批独立测量的核准记录回写预警待办，决定原预警按未超限结案或凭替代测量发出' },
 ]
 
 // ============================================================
@@ -893,7 +894,7 @@ export function reverseVerifyModule(
   })
 
   // 状态合法性
-  const validStatuses = ['拟稿', '待审读', '已核准', '已撤回']
+  const validStatuses = ['拟稿', '待审读', '已核准', '未超限结案', '已撤回']
   const invalidStatus = rows.filter(r => !validStatuses.includes(r.status as string))
   const statusValid = invalidStatus.length === 0
   checks.push({
@@ -953,7 +954,7 @@ export function reverseVerifyAll(): ReverseVerificationResult[] {
 
 const DEPENDENCY_GRAPH: Record<string, string[]> = {
   report: ['indicator', 'history', 'publish', 'audit'],
-  indicator: ['report', 'source', 'threshold', 'history', 'audit'],
+  indicator: ['report', 'source', 'threshold', 'history', 'audit', 'alert'],
   alert: ['indicator', 'threshold', 'measure', 'category', 'stress', 'audit', 'handover'],
   measure: ['alert', 'review', 'handover'],
   review: ['measure', 'track'],

@@ -112,6 +112,7 @@
         <tr>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
           <th>当前状态</th>
+          <th v-if="meta.key === 'alert'">更正期间结论</th>
           <th>可执行动作</th>
         </tr>
       </thead>
@@ -119,6 +120,15 @@
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
           <td>{{ row.status }}</td>
+          <td v-if="meta.key === 'alert'">
+            <template v-if="correctionCaseMap[Number(row.id)]">
+              <span :data-testid="`correction-${row.id}`">{{ correctionCaseMap[Number(row.id)].label }}</span>
+              <p v-if="correctionCaseMap[Number(row.id)].reason" class="correction-reason">
+                {{ correctionCaseMap[Number(row.id)].reason }}
+              </p>
+            </template>
+            <span v-else>—</span>
+          </td>
           <td class="row-actions">
             <button
               v-for="action in meta.actions"
@@ -133,12 +143,36 @@
           </td>
         </tr>
         <tr v-if="!rows.length">
-          <td :colspan="meta.fields.length + 2" class="empty-state">
+          <td :colspan="meta.fields.length + (meta.key === 'alert' ? 3 : 2)" class="empty-state">
             暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
           </td>
         </tr>
       </tbody>
     </table></div>
+
+    <section v-if="meta.key === 'alert'" class="correction-panel" aria-label="采集更正期间预警待办">
+      <header class="correction-panel-head">
+        <h3>采集更正期间预警待办</h3>
+        <RouterLink class="btn" to="/correction">打开采集更正工作台</RouterLink>
+      </header>
+      <p v-if="!correctionTodos.length" class="empty-state">当前没有更正回写的预警待办。</p>
+      <table v-else class="data-table">
+        <thead>
+          <tr><th>待办</th><th>报告</th><th>指标</th><th>读数</th><th>预警单</th><th>说明</th><th>打开原预警</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="todo in correctionTodos" :key="todo.id">
+            <td>#{{ todo.id }}</td>
+            <td>{{ todo.reportId }}</td>
+            <td>{{ todo.indicatorName }}</td>
+            <td>{{ todo.reading }}</td>
+            <td>#{{ todo.alertId }}</td>
+            <td>{{ todo.reason }}</td>
+            <td><RouterLink class="btn" :to="`/correction?alert=${todo.alertId}`">打开原预警</RouterLink></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
 
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
@@ -182,6 +216,8 @@ import {
   applyComplianceFilter,
   CROSS_MODULE_LINKS,
 } from '@/domain/cross-module'
+import { CLOSURE_LABELS, markEligibility } from '@/domain/correction'
+import { getAlertCase, listTodos } from '@/domain/correction-service'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -199,7 +235,7 @@ const stats = computed(() => [
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
   {
     label: meta.metrics[2],
-    value: rows.value.filter((row) => row.status === (meta.statuses.includes('已确认') ? '已确认' : meta.statuses[meta.statuses.length - 1])).length,
+    value: rows.value.filter((row) => String(row.status) === (meta.actionTargets[meta.actions[0]] ?? '已核准')).length,
   },
 ])
 const statusSummary = computed(() =>
@@ -319,5 +355,46 @@ async function reload() {
   }
 }
 
+// 预警信号页：采集更正期间的结论与待办（更正结果回写到预警待办）。
+const correctionTodos = computed(() => (meta.key === 'alert' ? listTodos() : []))
+const correctionCaseMap = computed<Record<number, { label: string; reason: string }>>(() => {
+  if (meta.key !== 'alert') return {}
+  const map: Record<number, { label: string; reason: string }> = {}
+  for (const row of rows.value) {
+    const caseData = getAlertCase(Number(row.id))
+    if (!caseData) continue
+    const eligibility = markEligibility(caseData)
+    map[Number(row.id)] = {
+      label: CLOSURE_LABELS[caseData.closure],
+      reason: eligibility.allowed ? eligibility.reason : `标记拦截：${eligibility.reason}`,
+    }
+  }
+  return map
+})
+
 onMounted(reload)
 </script>
+
+<style scoped>
+.correction-panel {
+  border: 1px solid #c3c8d2;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-top: 1rem;
+  background: #fff;
+  display: grid;
+  gap: .6rem;
+}
+.correction-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.correction-reason {
+  margin: .2rem 0 0;
+  color: #b42318;
+  font-size: .85rem;
+  max-width: 24rem;
+}
+</style>
